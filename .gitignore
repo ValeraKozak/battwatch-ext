@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local battery history and exports
+*.db
+*.db-*
+*.sqlite*
+*.jsonl
+/exports/
+*.csv
+
+# Secrets and local config
+.env
+.env.*
+*.pem
+*.key
+
+# Editors / OS / temp
+.idea/
+.vscode/
+.claude/
+*.log
+*.tmp
+Thumbs.db
+desktop.ini

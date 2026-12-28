@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "battwatch-ext"
+version = "0.1.0"
+description = "Battery level monitor and honest wear estimator for external devices on Windows"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+# Bluetooth LE GATT and Windows.Gaming.Input. Without it PnP, HID and XInput still work.
+winrt = [
+    "winrt-runtime>=3; sys_platform == 'win32'",
+    "winrt-Windows.Devices.Bluetooth; sys_platform == 'win32'",
+    "winrt-Windows.Devices.Bluetooth.GenericAttributeProfile; sys_platform == 'win32'",
+    "winrt-Windows.Devices.Enumeration; sys_platform == 'win32'",
+    "winrt-Windows.Devices.Power; sys_platform == 'win32'",
+    "winrt-Windows.Foundation; sys_platform == 'win32'",
+    "winrt-Windows.Foundation.Collections; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams; sys_platform == 'win32'",
+    "winrt-Windows.Gaming.Input; sys_platform == 'win32'",
+]
+tray = ["pystray>=0.19.5", "Pillow>=10"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+battwatch-ext = "battwatch_ext.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
