@@ -23,6 +23,7 @@ def test_summary_shows_lowest_live_level():
     assert level == 9
     assert tooltip.startswith("LE Mouse: 9%") and len(tooltip) <= 127
     assert "Offline Buds: offline, last known 100%" in lines
+    assert "Offline" not in tooltip  # cached values appear only in the menu
     assert not any("Beacon" in line for line in lines)
 
 

@@ -74,6 +74,15 @@ def test_watch_prints_one_json_object_per_poll(cli, capsys):
     assert json.loads(second.out)["alerts"] == [] and "ALERT" not in second.err
 
 
+def test_watch_once_stores_and_alerts(cli, capsys):
+    argv = ["watch", "--once", "--mock", MIXED, "--db", cli.db]
+    assert main(argv) == Exit.SOURCE_FAILED  # the fixture contains a GATT error
+    assert "ALERT [critical] LE Mouse" in capsys.readouterr().err
+    assert cli("history", "LE Mouse")[1]["readings"][0]["percent"] == 9
+    main(argv)
+    assert "ALERT" not in capsys.readouterr().err
+
+
 def test_power_bank_workflow(cli):
     assert cli("device", "add", "Demo Bank")[0] == Exit.OK
     assert cli("wear", "demo bank")[1]["devices"][0]["status"] == "unavailable"
@@ -127,7 +136,7 @@ def test_error_codes(cli):
 
 
 @pytest.mark.parametrize("argv", [
-    [], ["scan", "--bogus"], ["watch", "--interval", "1"], ["cycle", "finish", "x", "--mah", "100"]])
+    [], ["scan", "--bogus"], ["watch", "--interval", "1"], ["watch", "--once", "--count", "2"], ["cycle", "finish", "x", "--mah", "100"]])
 def test_usage_errors(argv):
     with pytest.raises(SystemExit) as error:
         main(argv)

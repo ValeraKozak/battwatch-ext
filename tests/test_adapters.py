@@ -132,6 +132,17 @@ def test_hid_vendor_dongle_is_unsupported(mixed):
     assert "vendor-specific" in headset.detail
 
 
+@pytest.mark.parametrize("vid,name,expected", [
+    ("1532", "Razer Barracuda X 2.4", Kind.AUDIO),
+    ("1532", "Razer Viper", Kind.OTHER),
+    ("1532", "Razer Kraken Mouse", Kind.MOUSE),  # an explicit word wins
+    ("1e71", "NZXT Kraken X", Kind.OTHER),       # same word, another vendor
+])
+def test_hid_vendor_product_lines(vid, name, expected):
+    record = HidRecord(rf"\\?\hid#vid_{vid}&pid_0001#1#{{g}}", name, "SN1", usage_page=0xFF00)
+    assert parse_records([record], 0)[0].device.kind is expected
+
+
 def _hid(values, path=r"\\?\hid#vid_1234&pid_0001#1#{g}"):
     return parse_records([HidRecord(path, "Dev", "SN1", values=values)], 0)[0]
 

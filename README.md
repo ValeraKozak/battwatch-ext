@@ -23,6 +23,7 @@ CLI also works without both.
 battwatch-ext diagnose                 # what each source sees; no database access
 battwatch-ext scan --json              # one reading, stored in history
 battwatch-ext watch --usage-profile anc-vol50
+battwatch-ext watch --once             # one poll with storage and alerts, for Task Scheduler
 battwatch-ext tray                     # same polling with a tray icon
 battwatch-ext history buds --days 7
 battwatch-ext anomalies
@@ -32,6 +33,9 @@ battwatch-ext export --format csv -o history.csv
 
 Thresholds: mice, keyboards and headsets warn at 25% and 10%, other devices at 15% and 5%.
 Change them with `profile set DEVICE --low 30 --critical-level 15` or `--critical/--no-critical`.
+`watch` (also with `--once`) and `tray` send alerts; `scan` only reads and stores.
+The CLI prints alerts to stderr; only the tray shows Windows notifications. In Task Scheduler,
+redirect stderr to a file and expect exit code 4 whenever all devices are offline.
 Each level is reported once until the battery recovers; critical repeats every 6 hours.
 
 ### Power bank: measure the real capacity
@@ -72,7 +76,11 @@ battwatch-ext wear "My Power Bank"
 | Power bank, USB-PD | none | manual cycles |
 
 - Windows keeps showing the last percentage of a disconnected headset. It is marked `stale` and
-  is not used for alerts, jumps or wear.
+  is not used for alerts, jumps, wear or the tray tooltip. History and exports keep one `stale`
+  row per disconnection as a marker, so filter by `status = ok` when analysing exported data.
+- `ok` means that the device is connected. Windows does not say when the headset last sent its
+  level, so right after connecting the value may still be the previous one.
+- A device type that was guessed wrong can be set by hand: `profile set DEVICE --kind audio`.
 - While everything is offline the polling delay grows to 15 minutes, so a reconnected device may
   appear with that delay. "Refresh now" in the tray menu reads at once.
 - History is stored in `%LOCALAPPDATA%\battwatch-ext\history.db` (`--db` or `BATTWATCH_DB`

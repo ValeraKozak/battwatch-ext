@@ -49,6 +49,18 @@ _VID_PID = re.compile(r"vid_([0-9a-f]{4})&pid_([0-9a-f]{4})", re.I)
 _BT_MAC = re.compile(r"\{0000(?:1812|1124)-[^}]+\}.*?_([0-9a-f]{12})[#&]", re.I)
 _USAGE_KIND = {(1, 2): Kind.MOUSE, (1, 4): Kind.GAMEPAD, (1, 5): Kind.GAMEPAD, (1, 6): Kind.KEYBOARD}
 
+# Product lines whose names do not say what they are. Scoped by vendor id, because the same
+# word means something else elsewhere (NZXT Kraken is a cooler, Razer Kraken a headset).
+_VENDOR_LINES = {
+    0x1532: (Kind.AUDIO, ("barracuda", "blackshark", "kraken", "hammerhead")),  # Razer
+}
+
+
+def _kind_from_vendor(path: str, name: str) -> Kind | None:
+    match = _VID_PID.search(path)
+    kind, lines = _VENDOR_LINES.get(int(match[1], 16), (None, ())) if match else (None, ())
+    return kind if any(line in name.lower() for line in lines) else None
+
 
 def _identify(record: HidRecord):
     if match := _BT_MAC.search(record.path):
@@ -89,7 +101,7 @@ def parse_records(records: list[HidRecord], now: float) -> list[Reading]:
     for (device_id, stability, transport), group in groups.values():
         name = next((r.product for r in group if r.product), device_id)
         usages = {(r.usage_page, r.usage) for r in group}
-        kind = kind_from_name(name) or next(
+        kind = kind_from_name(name) or _kind_from_vendor(group[0].path, name) or next(
             (k for u, k in _USAGE_KIND.items() if u in usages), Kind.OTHER)
         base = Reading(Device(device_id, name, kind, transport, stability), now, Status.ERROR, "hid")
         values = {(v.page, v.usage): v for r in group for v in r.values}

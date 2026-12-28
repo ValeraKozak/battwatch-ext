@@ -2,7 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from battwatch_ext.adapters import load_mock
+from battwatch_ext.adapters import PnpAdapter, load_mock
+from battwatch_ext.adapters.pnp import PnpNode
 from battwatch_ext.models import Kind, Reading, Device, Status, Stability
 from battwatch_ext.service import Pace, localize, poll
 from battwatch_ext.storage import Profile, Storage
@@ -30,6 +31,19 @@ def test_poll_without_side_effects(store):
     result = poll(load_mock(MIXED), store, 0, save=False, notify=False)
     assert result.readings and not result.alerts
     assert store.devices() == []
+
+
+def test_ok_to_stale_transition(store):
+    def at(ts, connected):
+        node = PnpNode("BTHENUM\\DEV_020000000001\\1", "Buds", 20, connected)
+        return poll([PnpAdapter(lambda: [node])], store, ts)
+
+    assert [a.severity for a in at(0, True).alerts] == ["low"]
+    offline = [at(ts, False) for ts in (60, 120, 180)]
+    assert all(not r.online and not r.alerts and r.readings[0].status is Status.STALE for r in offline)
+    # One marker row records when the device went offline; repeats are not stored.
+    assert [(r["ts"], r["status"]) for r in store.history()] == [(0, "ok"), (60, "stale")]
+    assert at(240, True).alerts == []  # reconnecting does not repeat the alert
 
 
 def test_user_defined_kind_wins(store):

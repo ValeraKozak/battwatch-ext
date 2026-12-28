@@ -317,12 +317,15 @@ def build_parser() -> argparse.ArgumentParser:
         return sub
 
     add("diagnose", cmd_diagnose, "show what each source sees, without touching the database", source)
-    scan = add("scan", cmd_scan, "read all devices once and store the result", source)
+    scan = add("scan", cmd_scan, "read all devices once and store the result; sends no alerts, see watch --once", source)
     scan.add_argument("--no-save", action="store_true", help="do not store the readings")
     scan.add_argument("--check", action="store_true", help="exit with 10 if a device is at its critical level")
     scan.add_argument("--usage-profile", metavar="NAME", help="label of the current load")
     watch = add("watch", cmd_watch, "poll continuously and print alerts to stderr", source, label)
-    watch.add_argument("--count", type=_number(1, 1e9, int), help="stop after N polls")
+    limit = watch.add_mutually_exclusive_group()
+    limit.add_argument("--count", type=_number(1, 1e9, int), help="stop after N polls")
+    limit.add_argument("--once", dest="count", action="store_const", const=1,
+                       help="poll once, store, send due alerts and exit; suits Task Scheduler")
     add("tray", cmd_tray, "run the tray icon", source, label)
     add("devices", cmd_devices, "list stored devices")
     history = add("history", cmd_history, "show stored readings", period)
