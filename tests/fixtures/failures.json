@@ -1,0 +1,9 @@
+{
+  "pnp": {"error": "device enumeration failed, CONFIGRET 0x13"},
+  "gatt": {"unavailable": "optional WinRT packages are missing"},
+  "hid": [
+    {"path": "\\\\?\\hid#vid_1234&pid_0003#8&3&0&0000#{guid}", "product": "Locked Mouse", "serial": "SN0003", "error": "cannot open HID device, error 5"},
+    {"path": "\\\\?\\hid#asue120b&col01#4&1&0&0000#{guid}", "product": "Built-in touchpad", "usage_page": 1, "usage": 2}
+  ],
+  "gamepad": []
+}

@@ -1,0 +1,26 @@
+{
+  "pnp": [
+    {"instance_id": "BTHENUM\\DEV_020000000001\\9&1&BLUETOOTHDEVICE_020000000001", "name": "Demo Buds", "connected": true},
+    {"instance_id": "BTHENUM\\{0000111E-0000-1000-8000-00805F9B34FB}_VID&00010001_PID&0001\\9&1&1&020000000001_C00000000", "name": "Demo Buds Hands-Free AG", "battery": 70, "connected": true},
+    {"instance_id": "BTHENUM\\DEV_020000000002\\9&1&BLUETOOTHDEVICE_020000000002", "name": "Offline Buds", "connected": false},
+    {"instance_id": "BTHENUM\\{0000111E-0000-1000-8000-00805F9B34FB}_LOCALMFG&0001\\9&1&1&020000000002_C00000000", "name": "Offline Buds Hands-Free AG", "battery": 100, "connected": false},
+    {"instance_id": "BTHENUM\\DEV_020000000003\\9&1&BLUETOOTHDEVICE_020000000003", "name": "Demo Phone", "connected": false},
+    {"instance_id": "BTHENUM\\{0000111F-0000-1000-8000-00805F9B34FB}_VID&00010002_PID&0001\\9&1&1&020000000003_C00000000", "name": "Demo Phone Hands-Free", "connected": false}
+  ],
+  "gatt": [
+    {"address": "02:00:00:00:00:04", "name": "LE Mouse", "connected": true, "appearance": 962, "has_battery_service": true, "levels": ["09"], "health_status": "035b2c01"},
+    {"address": "02:00:00:00:00:05", "name": "LE Keyboard", "connected": true, "appearance": 961, "error": "battery level read: protocol_error, ATT error 0x0e"},
+    {"address": "02:00:00:00:00:06", "name": "LE Beacon", "connected": true},
+    {"address": "02:00:00:00:00:07", "name": "LE Pen", "connected": false},
+    {"address": "4a:00:00:00:00:08", "name": "Rotating Tag", "random_address": true, "connected": true, "has_battery_service": true, "levels": ["32"]}
+  ],
+  "hid": [
+    {"path": "\\\\?\\hid#vid_1234&pid_0001&mi_00#8&1&0&0000#{guid}", "product": "Wireless Headset", "serial": "SN0001", "usage_page": 65280, "usage": 1},
+    {"path": "\\\\?\\hid#vid_1234&pid_0002#8&2&0&0000#{guid}", "product": "Smart Trackball", "serial": "SN0002", "usage_page": 1, "usage": 2,
+     "values": [{"page": 133, "usage": 100, "value": 55}, {"page": 133, "usage": 103, "value": 900}, {"page": 133, "usage": 131, "value": 1000}]}
+  ],
+  "gamepad": [
+    {"api": "wgi", "key": "pad-1", "name": "Demo Pad", "remaining_mwh": 1500, "full_mwh": 3000, "design_mwh": 3200, "charging": false},
+    {"api": "xinput", "key": "0", "name": "XInput controller 1", "xinput_type": 3, "xinput_level": 1}
+  ]
+}

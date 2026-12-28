@@ -21,6 +21,7 @@ winrt = [
     "winrt-Windows.Foundation; sys_platform == 'win32'",
     "winrt-Windows.Foundation.Collections; sys_platform == 'win32'",
     "winrt-Windows.Storage.Streams; sys_platform == 'win32'",
+    "winrt-Windows.System.Power; sys_platform == 'win32'",
     "winrt-Windows.Gaming.Input; sys_platform == 'win32'",
 ]
 tray = ["pystray>=0.19.5", "Pillow>=10"]
