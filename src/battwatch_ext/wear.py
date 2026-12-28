@@ -16,6 +16,7 @@ from .storage import Cycle, Profile
 MIN_DEPTH = 90.0             # percent points; a shallow cycle depends on gauge linearity
 TEMPERATURE_RANGE = (10.0, 40.0)
 RECENT_CYCLES = 5
+MIN_REPORTED_SPAN = 86400    # seconds
 # Typical boost-converter efficiency of a power bank. Assumed, hence the wide range.
 EFFICIENCY = (0.80, 0.87, 0.94)
 
@@ -60,12 +61,15 @@ def reported(rows: list[dict]) -> Wear | None:
     capacity, summary = [], []
     for row in _live(rows):
         if row["full_mwh"] and row["design_mwh"]:
-            capacity.append(100 * row["full_mwh"] / row["design_mwh"])
+            capacity.append((row["ts"], 100 * row["full_mwh"] / row["design_mwh"]))
         elif row["health_percent"] is not None:
-            (capacity if row["source"] == "hid" else summary).append(row["health_percent"])
-    values = (capacity or summary)[-5:]
-    if not values:
+            (capacity if row["source"] == "hid" else summary).append((row["ts"], row["health_percent"]))
+    samples = capacity or summary
+    if not samples:
         return None
+    # Readings taken within one day repeat the same gauge state, they do not confirm it.
+    span = samples[-1][0] - samples[0][0]
+    values = [value for _, value in samples[-5:]]
 
     health, spread = median(values), max(values) - min(values)
     notes = ["self-reported by the device, not verified independently"]
@@ -75,7 +79,7 @@ def reported(rows: list[dict]) -> Wear | None:
     elif capacity and health == 100:
         confidence = "low"
         notes.append("full and design capacity are identical, which is often a placeholder")
-    elif capacity and len(values) >= 3 and spread <= 3:
+    elif capacity and len(values) >= 3 and spread <= 3 and span >= MIN_REPORTED_SPAN:
         confidence = "high"
     else:
         confidence = "medium"

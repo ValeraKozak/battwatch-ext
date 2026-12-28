@@ -22,9 +22,14 @@ def test_percent_alone_is_never_wear():
 # --- reported ---
 
 def test_reported_capacity():
-    wear = reported([row(i, 50, full_mwh=2400, design_mwh=3000) for i in range(3)])
+    wear = reported([row(i * DAY, 50, full_mwh=2400, design_mwh=3000) for i in range(3)])
     assert (wear.percent, wear.confidence, wear.method) == (20, "high", "reported_capacity")
     assert wear.low is None
+
+
+def test_reported_capacity_repeated_within_a_day_is_not_high():
+    rows = [row(i * 60, 50, full_mwh=2400, design_mwh=3000) for i in range(100)]
+    assert reported(rows).confidence == "medium"
 
 
 def test_reported_index_is_capped_at_medium():

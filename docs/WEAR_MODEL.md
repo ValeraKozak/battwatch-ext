@@ -11,6 +11,8 @@ from a single percentage, nor from any number of percentages without time and eq
 | `wear_estimated` | `runtime_trend`: recent running time / first recorded running time | up to `medium` |
 | `unavailable` | only a percentage, or not enough data | `none` |
 
+Reported capacity becomes `high` only after agreeing samples spread over at least one day.
+
 Reported and estimated values are always separate fields and are never averaged.
 
 ## Delivered energy (power banks)
