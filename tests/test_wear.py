@@ -7,8 +7,8 @@ from helpers import discharge, row
 DAY = 86400
 
 
-def cycle(energy, start=100, end=0, direction="discharge", temp=22.0, n=1):
-    return Cycle(n, "d", direction, n * DAY, start, n * DAY + 9000, end, energy, temp)
+def cycle(energy, start=100, end=0, direction="discharge", temp=22.0, n=1, source="usb_meter"):
+    return Cycle(n, "d", direction, n * DAY, start, n * DAY + 9000, end, energy, temp, None, source)
 
 
 def test_percent_alone_is_never_wear():
@@ -66,6 +66,14 @@ def test_capacity_with_assumed_efficiency_is_wider_and_not_high():
     assert wear.low < wear.percent < wear.high
     assert wear.high - wear.low > 15
     assert wear.confidence == "medium"
+
+
+@pytest.mark.parametrize("source", ["manual", None])
+def test_only_metered_energy_allows_high_confidence(source):
+    cycles = [cycle(16, n=1), cycle(16, n=2), cycle(16, n=3, source=source)]
+    wear, _ = from_capacity(cycles, Profile(rated_output_wh=20))
+    assert (wear.percent, wear.confidence) == (20, "medium")
+    assert "energy source: usb_meter in 2 of 3 cycles" in wear.notes
 
 
 def test_single_cycle_is_low_confidence():
@@ -129,6 +137,13 @@ def test_session_measures_between_level_changes():
     rows = [row(-1000, 100)] + discharge(0, 5)
     [session] = discharge_sessions(rows)
     assert session.hours_per_100 == pytest.approx(5)
+
+
+def test_session_does_not_continue_over_another_transport():
+    rows = discharge(0, 5, top=100, bottom=60)
+    assert len(discharge_sessions(rows)) == 1
+    mixed = [dict(r, transport="bt_le" if i < 3 else "usb_hid") for i, r in enumerate(rows)]
+    assert discharge_sessions(mixed) == []
 
 
 @pytest.mark.parametrize("broken", [

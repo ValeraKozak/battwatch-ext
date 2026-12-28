@@ -86,8 +86,8 @@ def test_cycle_lifecycle(store):
     store.start_cycle(BUDS.id, "discharge", 100, 10)
     with pytest.raises(StorageError, match="open cycle"):
         store.start_cycle(BUDS.id, "discharge", 100, 11)
-    cycle = store.finish_cycle(BUDS.id, 0, 20, 30.5, 22)
-    assert (cycle.depth, cycle.energy_wh) == (100, 30.5)
+    cycle = store.finish_cycle(BUDS.id, 0, 20, 30.5, 22, "usb_meter")
+    assert (cycle.depth, cycle.energy_wh, cycle.energy_source) == (100, 30.5, "usb_meter")
     assert not store.cancel_cycle(BUDS.id)
 
 
@@ -107,6 +107,26 @@ def test_alert_claim_is_shared_between_connections(tmp_path):
         assert two.claim_alert("d", "level", 2, 10)       # escalation
         assert not one.claim_alert("d", "level", 1, 20)
         assert one.claim_alert("d", "level", 2, 110, 100)  # reminder interval passed
+
+
+def test_version_1_database_is_migrated(tmp_path):
+    path = tmp_path / "h.db"
+    with Storage(path) as storage:
+        storage.record([reading(1, 70)])
+    db = sqlite3.connect(path)
+    db.execute("ALTER TABLE readings DROP COLUMN transport")
+    db.execute("ALTER TABLE cycles DROP COLUMN energy_source")
+    db.execute("INSERT INTO cycles (device_id, direction, started, start_percent) VALUES (?, 'charge', 1, 0)", (BUDS.id,))
+    db.execute("PRAGMA user_version = 1")
+    db.commit()
+    db.close()
+    for _ in range(2):  # the second opening must find nothing to migrate
+        with Storage(path) as storage:
+            assert [(r["percent"], r["transport"]) for r in storage.history()] == [(70, None)]
+            assert storage.cycles()[0].energy_source is None
+    with Storage(path) as storage:
+        storage.record([reading(2, 69)])
+        assert storage.history()[-1]["transport"] == "bt_classic"
 
 
 def test_newer_schema_is_refused(tmp_path):

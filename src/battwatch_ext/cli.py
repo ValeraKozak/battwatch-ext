@@ -15,9 +15,11 @@ from .adapters import collect, default_adapters, load_mock
 from .alerts import severity
 from .anomalies import detect
 from .identity import manual_id
+from .meter import energy_wh, read_cycles
 from .models import Device, Kind, Reading, Status, iso
 from .service import DEFAULT_INTERVAL, Pace, poll
-from .storage import DeviceNotFound, Profile, Storage, StorageError, export_csv, export_json
+from .storage import (
+    ENERGY_SOURCES, DeviceNotFound, Profile, Storage, StorageError, export_csv, export_json)
 from .wear import Assessment, Wear, assess
 
 
@@ -51,8 +53,8 @@ def _level(percent, level) -> str:
 
 
 def _reading_table(readings: list[Reading]) -> str:
-    return _table(("DEVICE", "KIND", "STATUS", "LEVEL", "SOURCE", "DETAIL"), [
-        (r.device.name, r.device.kind, r.status, _level(r.percent, r.level), r.source, r.detail)
+    return _table(("DEVICE", "KIND", "TRANSPORT", "STATUS", "LEVEL", "SOURCE", "DETAIL"), [
+        (r.device.name, r.device.kind, r.connection, r.state, _level(r.percent, r.level), r.source, r.detail)
         for r in readings])
 
 
@@ -113,7 +115,7 @@ def cmd_watch(args) -> Exit:
     with Storage(args.db) as store:
         while True:
             result = poll(adapters, store, time.time(), args.usage_profile)
-            live = ", ".join(f"{r.device.name} {_level(r.percent, r.level)}"
+            live = ", ".join(f"{r.device.name} {_level(r.percent, r.level)} {r.state} ({r.connection})"
                              for r in result.readings if r.status is Status.OK)
             _emit(args, {"time": iso(time.time()), **_poll_dict(result)},
                   f"{time.strftime('%H:%M:%S')}  {live or 'no live battery data'}{_issues_text(result.issues)}")
@@ -145,8 +147,8 @@ def cmd_history(args) -> Exit:
     with Storage(args.db) as store:
         device = store.find(args.device) if args.device else None
         rows = store.history(device.id if device else None, _since(args), args.limit)
-    _emit(args, {"readings": rows}, _table(("TIME", "DEVICE", "STATUS", "LEVEL", "PROFILE"), [
-        (r["time"], r["name"], r["status"], _level(r["percent"], r["level"]), r["usage_profile"]) for r in rows]))
+    _emit(args, {"readings": rows}, _table(("TIME", "DEVICE", "TRANSPORT", "STATUS", "LEVEL", "PROFILE"), [
+        (r["time"], r["name"], r["transport"], r["status"], _level(r["percent"], r["level"]), r["usage_profile"]) for r in rows]))
     return Exit.OK if rows else Exit.NO_DATA
 
 
@@ -197,7 +199,13 @@ def cmd_device(args) -> Exit:
             store.add_device(device)
         else:
             device = store.find(args.device)
-            store.add_alias(args.alias, device.id)
+            try:
+                other = store.find(args.alias).id
+            except DeviceNotFound:
+                if not args.alias.lower().startswith(("mac:", "usb:", "gamepad:")):
+                    raise
+                other = args.alias.lower()  # an id that is not stored, such as a rotating address
+            store.add_alias(other, device.id)
     _emit(args, {"device": vars(device)}, f"{device.id}  {device.name}")
     return Exit.OK
 
@@ -232,18 +240,25 @@ def cmd_cycle(args) -> Exit:
             opened = next((c for c in store.cycles(device.id) if c.ended is None), None)
             percent = args.percent if args.percent is not None else (
                 100 if opened and opened.direction == "charge" else 0)
-            energy = args.wh if args.mah is None else args.mah * args.volts / 1000
-            store.finish_cycle(device.id, percent, time.time(), energy, args.temperature)
+            measured = args.wh is not None or args.mah is not None
+            store.finish_cycle(device.id, percent, time.time(),
+                               energy_wh(args.wh, args.mah, args.volts) if measured else None,
+                               args.temperature, args.source)
+        elif args.action == "import":
+            found = read_cycles(args.file, args.source)
+            added = store.import_cycles(device.id, found)
+            print(f"{added} cycles added, {len(found) - added} already stored", file=sys.stderr)
         elif args.action == "cancel" and not store.cancel_cycle(device.id):
             raise StorageError("this device has no open cycle")
         cycles = store.cycles(device.id if device else None)
     # Discharged points only: counting the matching charge as well would double the number.
     full = round(sum(c.depth or 0 for c in cycles if c.direction == "discharge") / 100, 2)
     _emit(args, {"cycles": [{**vars(c), "depth": c.depth} for c in cycles], "equivalent_full_cycles": full},
-          _table(("STARTED", "DEVICE ID", "DIRECTION", "FROM", "TO", "WH", "TEMP C"), [
+          _table(("STARTED", "DEVICE ID", "DIRECTION", "FROM", "TO", "WH", "TEMP C", "ENERGY FROM"), [
               (iso(c.started), c.device_id, c.direction, f"{c.start_percent:g}%",
                "open" if c.end_percent is None else f"{c.end_percent:g}%",
-               None if c.energy_wh is None else f"{c.energy_wh:.2f}", c.temperature_c) for c in cycles])
+               None if c.energy_wh is None else f"{c.energy_wh:.2f}", c.temperature_c,
+               c.energy_source) for c in cycles])
           + f"\nequivalent full discharge cycles: {full:g}")
     return Exit.OK
 
@@ -354,7 +369,8 @@ def build_parser() -> argparse.ArgumentParser:
     new = action("add", "register a device without telemetry, such as a power bank", None)
     new.add_argument("name")
     new.add_argument("--kind", choices=[k.value for k in Kind], default="powerbank")
-    action("alias", "treat another id as the same device").add_argument("alias")
+    action("alias", "treat another device, such as its wired mode, as this one").add_argument(
+        "alias", help="id or a unique part of the name")
 
     action = actions("profile", cmd_profile, "declared capacity and alert thresholds")
     action("show", "show the profile")
@@ -380,10 +396,16 @@ def build_parser() -> argparse.ArgumentParser:
     finish = action("finish", "take the final snapshot")
     finish.add_argument("--percent", type=_number(0, 100), help="default: 0 for discharge, 100 for charge")
     energy = finish.add_mutually_exclusive_group()
-    energy.add_argument("--wh", type=_POSITIVE, help="energy shown by a USB meter")
-    energy.add_argument("--mah", type=_POSITIVE, help="charge shown by a USB meter, needs --volts")
+    energy.add_argument("--wh", type=_POSITIVE, help="measured energy")
+    energy.add_argument("--mah", type=_POSITIVE, help="measured charge, needs --volts")
     finish.add_argument("--volts", type=_number(1, 60), help="average voltage at the meter")
     finish.add_argument("--temperature", type=_number(-40, 90), help="ambient temperature, C")
+    finish.add_argument("--source", choices=ENERGY_SOURCES, default="manual",
+                        help="who measured the energy; only usb_meter allows high confidence (default: %(default)s)")
+    load = action("import", "add finished cycles from a CSV or JSON file")
+    load.add_argument("file")
+    load.add_argument("--source", choices=ENERGY_SOURCES, default="usb_meter",
+                      help="for records without their own source (default: %(default)s)")
     action("cancel", "drop the open cycle")
     action("list", "list cycles", "optional")
     return parser

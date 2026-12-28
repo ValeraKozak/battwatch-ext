@@ -38,6 +38,11 @@ def test_one_coarse_step_is_normal():
     assert kinds([row(0, 100), row(3600, 75), row(3660, 25)]) == ["sudden_drop"]
 
 
+def test_switching_transport_is_not_a_jump():
+    rows = [row(0, 90, transport="bt_classic"), row(60, 40, transport="usb_hid"), row(120, 10, transport="usb_hid")]
+    assert [(a.before, a.after) for a in detect(rows)] == [(40, 10)]
+
+
 def test_empty_history():
     assert detect([]) == []
     assert detect([row(0, 50)]) == []

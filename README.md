@@ -1,7 +1,7 @@
 # battwatch-ext
 
 Battery level monitor and wear estimator for **external** devices on Windows: Bluetooth
-headsets and HID, USB HID, gamepads and power banks. It says "unavailable" when the data does
+headsets and HID, USB devices, gamepads and power banks. It says "unavailable" when the data does
 not allow a conclusion.
 
 ## Install
@@ -46,9 +46,42 @@ Ordinary power banks send no telemetry, so use a USB meter:
 battwatch-ext device add "My Power Bank"
 battwatch-ext profile set "My Power Bank" --rated-mah 10000   # or --rated-output-wh from the label
 battwatch-ext cycle start "My Power Bank"                     # fully charged
-battwatch-ext cycle finish "My Power Bank" --wh 25.7 --temperature 22   # after it switched off
+battwatch-ext cycle finish "My Power Bank" --wh 25.7 --source usb_meter --temperature 22
 battwatch-ext wear "My Power Bank"
 ```
+
+Finish the cycle after the bank has switched off. `--source usb_meter` states that an instrument
+measured the energy; the default `manual` limits confidence to `medium`.
+
+Cycles recorded elsewhere can be loaded from CSV (`,` or `;`) or a JSON list. Reading the same
+file again adds nothing, and one bad record rejects the whole file:
+
+```powershell
+battwatch-ext cycle import "My Power Bank" cycles.csv
+```
+
+```csv
+started;ended;start_percent;end_percent;wh;mah;volts;temperature_c;source
+2026-11-01T10:00;2026-11-01T15:00;100;0;25,7;;;22;usb_meter
+2026-11-08T10:00;2026-11-08T15:00;100;0;;5150;5,0;21;
+```
+
+Give either `wh`, or `mah` with `volts`. Without `source` the record counts as `usb_meter`.
+This is a table of finished cycles, not the raw voltage/current log of a meter.
+
+### Wired and wireless modes
+
+The TRANSPORT column (`connection` in JSON) shows the link in use: `bt_classic`, `bt_le`,
+`usb_hid`, `usb`, or several joined with `+`. A headset has different ids over Bluetooth and
+over cable. Run `scan` once in each mode, then join them:
+
+```powershell
+battwatch-ext device alias "My Headset" "My Headset USB"
+```
+
+This merges their history and cannot be undone. While the cable is connected, the cached
+Bluetooth level is not shown; `links` in JSON lists the state of each link. A level change
+between two transports is not treated as a jump.
 
 ## Exit codes
 
@@ -73,8 +106,14 @@ battwatch-ext wear "My Power Bank"
 | USB HID with standard battery usages | percent | sometimes full/design capacity |
 | Wireless dongle with a vendor protocol | unsupported | none |
 | Gamepad | percent, or four coarse levels in XInput | sometimes full/design capacity |
-| Power bank, USB-PD | none | manual cycles |
+| Other USB devices | only with a Windows battery interface | sometimes full/design capacity |
+| Power bank, USB-PD | none | measured cycles |
 
+- The `usb` source shows that a device is connected, not that it is charging: Windows does not
+  report this for ordinary devices. `charging` appears only if the device itself says so.
+  `declared_max_ma` in JSON is the limit from the USB descriptor, not a measured current.
+- For a wireless dongle, `usb_hid` describes the dongle, not the headset or mouse behind it.
+- A charge-only cable, or a power bank without a data connection, is invisible to Windows.
 - Windows keeps showing the last percentage of a disconnected headset. It is marked `stale` and
   is not used for alerts, jumps, wear or the tray tooltip. History and exports keep one `stale`
   row per disconnection as a marker, so filter by `status = ok` when analysing exported data.

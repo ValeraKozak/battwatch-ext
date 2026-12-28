@@ -37,6 +37,7 @@ def valid_percent(value: object) -> int | None:
 
 
 _NAME_HINTS = (
+    (Kind.POWERBANK, ("power bank", "powerbank", "повербанк")),
     (Kind.MOUSE, ("mouse", "миша")),
     (Kind.KEYBOARD, ("keyboard", "клавіатура")),
     (Kind.GAMEPAD, ("gamepad", "controller", "dualsense", "dualshock", "joy-con")),
@@ -52,11 +53,35 @@ def kind_from_name(name: str) -> Kind | None:
     return None
 
 
-def _rank(reading: Reading) -> int:
-    if reading.status is Status.OK:
-        return 0 if reading.percent is not None else 1
-    order = (Status.ERROR, Status.STALE, Status.UNSUPPORTED, Status.DISCONNECTED)
-    return 2 + order.index(reading.status)
+# Product lines whose names do not say what they are. Scoped by vendor id, because the same
+# word means something else elsewhere (NZXT Kraken is a cooler, Razer Kraken a headset).
+_VENDOR_LINES = {
+    0x1532: (Kind.AUDIO, ("barracuda", "blackshark", "kraken", "hammerhead")),  # Razer
+}
+
+
+def kind_from_vendor(vid: int, name: str) -> Kind | None:
+    kind, lines = _VENDOR_LINES.get(vid, (None, ()))
+    return kind if any(line in name.lower() for line in lines) else None
+
+
+# Any connected state outranks STALE: the cache of an offline Bluetooth link says nothing
+# about a device that is plugged in by cable.
+_ORDER = (Status.OK, Status.ERROR, Status.UNSUPPORTED, Status.STALE, Status.DISCONNECTED)
+
+
+def _rank(reading: Reading) -> tuple[int, int]:
+    detail = 0 if reading.percent is not None else 1 if reading.level is not None else 2
+    return _ORDER.index(reading.status), detail if reading.status is Status.OK else 0
+
+
+def _links(group: list[Reading]) -> dict[str, str]:
+    links: dict[str, str] = {}
+    for reading in group:
+        for transport, status in (reading.links or {reading.device.transport: reading.status.value}).items():
+            if transport not in links or _ORDER.index(Status(status)) < _ORDER.index(Status(links[transport])):
+                links[transport] = status
+    return links if len(links) > 1 else {}
 
 
 def merge(readings: Iterable[Reading]) -> list[Reading]:
@@ -77,7 +102,9 @@ def merge(readings: Iterable[Reading]) -> list[Reading]:
             stability = Stability.EPHEMERAL
         else:
             stability = Stability.STABLE if Stability.STABLE in levels else Stability.LIKELY
-        extra = {}
+        extra = {"links": _links(group)}
+        if not best.power:
+            extra["power"] = next((r.power for r in group if r.power), {})
         if best.status is Status.OK:
             for name in ("health_percent", "charging", "cycle_count", "temperature_c"):
                 if getattr(best, name) is None:

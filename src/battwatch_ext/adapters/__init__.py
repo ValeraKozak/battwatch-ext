@@ -10,6 +10,7 @@ from .gatt import GattAdapter
 from .hid import HidAdapter
 from .mock import load_mock
 from .pnp import PnpAdapter
+from .usb import UsbAdapter
 
 __all__ = ["Adapter", "AdapterError", "AdapterIssue", "AdapterUnavailable",
            "collect", "default_adapters", "load_mock", "merge"]
@@ -44,4 +45,5 @@ def _gamepads():
 
 def default_adapters() -> list[Adapter]:
     return [PnpAdapter(_win32("bluetooth_nodes")), GattAdapter(_gatt),
-            HidAdapter(_win32("hid_records")), GamepadAdapter(_gamepads)]
+            HidAdapter(_win32("hid_records")), UsbAdapter(_win32("usb_records")),
+            GamepadAdapter(_gamepads)]

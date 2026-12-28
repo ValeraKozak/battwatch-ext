@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import ctypes as C
+import struct
 import uuid
+from functools import lru_cache
 from ctypes import wintypes as W
 
 from .base import AdapterError
 from .gamepad import PadRecord
 from .hid import BATTERY_USAGES, HidRecord, HidValue
 from .pnp import PnpNode
+from .usb import UsbBattery, UsbRecord
 
 
 class _GUID(C.Structure):
@@ -33,7 +36,15 @@ _CONNECTED = _key("83da6326-97a6-4088-9453-a1923f573b29", 15)
 _NAME = _key("b725f130-47ef-101a-a5f1-02608c9eebac", 10)
 _CONTAINER = _key("8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c", 2)
 
+_SERVICE = _key("a45c254e-df1c-4efd-8020-67d146a850e0", 6)
+_ADDRESS = _key("a45c254e-df1c-4efd-8020-67d146a850e0", 30)  # port number for USB devices
+_BUS_NAME = _key("540b947e-8b40-45bc-a8a2-6a0b894cbda2", 4)
+_BUILTIN = _key("8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c", 4)
+_PROBLEM = _key("4340a6c5-93fa-4706-972c-7b648008a5a7", 3)
+
 _cfg = C.WinDLL("cfgmgr32")
+_cfg.CM_Get_Parent.argtypes = [C.POINTER(W.DWORD), W.DWORD, W.ULONG]
+_cfg.CM_Get_Device_IDW.argtypes = [W.DWORD, C.c_void_p, W.ULONG, W.ULONG]
 _cfg.CM_Locate_DevNodeW.argtypes = [C.POINTER(W.DWORD), W.LPCWSTR, W.ULONG]
 _cfg.CM_Get_DevNode_PropertyW.argtypes = [
     W.DWORD, C.POINTER(_PropKey), C.POINTER(W.ULONG), C.c_void_p, C.POINTER(W.ULONG), W.ULONG]
@@ -43,6 +54,7 @@ _cfg.CM_Get_Device_Interface_List_SizeW.argtypes = [C.POINTER(W.ULONG), C.POINTE
 _cfg.CM_Get_Device_Interface_ListW.argtypes = [C.POINTER(_GUID), W.LPCWSTR, C.c_void_p, W.ULONG, W.ULONG]
 
 _FILTER_ENUMERATOR = 1
+_FILTER_PRESENT = 0x100
 _LOCATE_PHANTOM = 1  # also resolve paired devices that are currently absent
 
 
@@ -71,6 +83,25 @@ def _property(node: int, key: _PropKey) -> bytes | None:
     return None if code or not size.value else buffer.raw[: size.value]
 
 
+def _text(raw: bytes | None) -> str:
+    return raw.decode("utf-16-le").rstrip("\0") if raw else ""
+
+
+def _container(node: int) -> str | None:
+    raw = _property(node, _CONTAINER)
+    return str(uuid.UUID(bytes_le=raw)) if raw and len(raw) == 16 else None
+
+
+def _interfaces(guid: _GUID, instance_id: str | None = None) -> list[str]:
+    return _multi_sz(
+        lambda size: _cfg.CM_Get_Device_Interface_List_SizeW(size, C.byref(guid), instance_id, 0),
+        lambda buf, n: _cfg.CM_Get_Device_Interface_ListW(C.byref(guid), instance_id, buf, n, 0))
+
+
+def _interface_node(path: str) -> int | None:
+    return _locate(path[4:].rsplit("#", 1)[0].replace("#", "\\"))
+
+
 def bluetooth_nodes() -> list[PnpNode]:
     nodes = []
     for enumerator in ("BTHENUM", "BTHLE", "BTHLEDEVICE"):
@@ -84,7 +115,7 @@ def bluetooth_nodes() -> list[PnpNode]:
             battery, connected, name = (_property(node, k) for k in (_BATTERY, _CONNECTED, _NAME))
             nodes.append(PnpNode(
                 instance_id,
-                name.decode("utf-16-le").rstrip("\0") if name else "",
+                _text(name),
                 battery[0] if battery else None,
                 bool(connected[0]) if connected else None))
     return nodes
@@ -165,10 +196,8 @@ def _battery_values(handle, preparsed, caps: _Caps) -> list[HidValue]:
 
 
 def _hid_record(path: str) -> HidRecord:
-    instance_id = path[4:].rsplit("#", 1)[0].replace("#", "\\")
-    node = _locate(instance_id)
-    raw = _property(node, _CONTAINER) if node is not None else None
-    container = str(uuid.UUID(bytes_le=raw)) if raw and len(raw) == 16 else None
+    node = _interface_node(path)
+    container = _container(node) if node is not None else None
     # Zero access rights: enough for queries, and works for devices opened by the system.
     handle = _k32.CreateFileW(path, 0, 3, None, 3, 0, None)
     if handle in (None, W.HANDLE(-1).value):
@@ -193,10 +222,121 @@ def _hid_record(path: str) -> HidRecord:
 def hid_records() -> list[HidRecord]:
     guid = _GUID()
     _hid.HidD_GetHidGuid(C.byref(guid))
-    paths = _multi_sz(
-        lambda size: _cfg.CM_Get_Device_Interface_List_SizeW(size, C.byref(guid), None, 0),
-        lambda buf, n: _cfg.CM_Get_Device_Interface_ListW(C.byref(guid), None, buf, n, 0))
-    return [_hid_record(p) for p in paths if "vid_" in p.lower() or "{0000" in p]
+    return [_hid_record(p) for p in _interfaces(guid) if "vid_" in p.lower() or "{0000" in p]
+
+
+# --- USB -----------------------------------------------------------------------------
+
+_BATTERY_INTERFACE = _GUID.of("72631e54-78a4-11d0-bcf7-00aa00b7b32a")
+_HUB_INTERFACE = _GUID.of("f18a0e88-c30c-11d0-8815-00a0c906bed8")
+_BATTERY_TAG, _BATTERY_INFO, _BATTERY_STATUS = 0x294040, 0x294044, 0x29404C
+_HUB_GET_DESCRIPTOR = 0x220410
+_GENERIC_READ = 0x80000000
+_UNKNOWN = 0xFFFFFFFF
+_CAPACITY_RELATIVE = 0x40000000
+_DISCHARGING, _CHARGING = 2, 4
+
+_k32.DeviceIoControl.argtypes = [W.HANDLE, W.DWORD, C.c_void_p, W.DWORD, C.c_void_p, W.DWORD,
+                                 C.POINTER(W.DWORD), C.c_void_p]
+
+
+def _ioctl(path: str, calls):
+    """Open `path`, run `calls(control)` and close it. OSError if any request fails."""
+    handle = _k32.CreateFileW(path, _GENERIC_READ if "72631e54" in path.lower() else 0, 3, None, 3, 0, None)
+    if handle in (None, W.HANDLE(-1).value):
+        raise C.WinError(C.get_last_error())
+
+    def control(code: int, data: bytes, size: int) -> bytes:
+        out, returned = C.create_string_buffer(size), W.DWORD()
+        if not _k32.DeviceIoControl(handle, code, data, len(data), out, size, C.byref(returned), None):
+            raise C.WinError(C.get_last_error())
+        return out.raw[: returned.value]
+    try:
+        return calls(control)
+    finally:
+        _k32.CloseHandle(handle)
+
+
+def _read_battery(path: str) -> UsbBattery:
+    def calls(control):
+        tag = control(_BATTERY_TAG, struct.pack("<I", 0), 4)
+        # BATTERY_QUERY_INFORMATION {tag, level, rate}; BATTERY_WAIT_STATUS with zero timeout.
+        info = struct.unpack("<9I", control(_BATTERY_INFO, tag + bytes(8), 36))
+        status = struct.unpack("<4I", control(_BATTERY_STATUS, tag + bytes(16), 16))
+        return info, status
+    info, status = _ioctl(path, calls)
+    flags, design, full, cycles = info[0], info[3], info[4], info[8]
+    state, capacity = status[0], status[1]
+    known = lambda value: None if value == _UNKNOWN else value  # noqa: E731
+    charging = True if state & _CHARGING else False if state & _DISCHARGING else None
+    return UsbBattery(known(capacity), known(full), known(design), bool(flags & _CAPACITY_RELATIVE),
+                      charging, known(cycles))
+
+
+def _usb_batteries() -> dict[str, tuple[UsbBattery | None, str | None]]:
+    """Batteries of external devices by container id; the internal one is on the ACPI bus."""
+    result = {}
+    for path in _interfaces(_BATTERY_INTERFACE):
+        node = _interface_node(path) if "vid_" in path.lower() else None
+        container = _container(node) if node is not None else None
+        if container:
+            try:
+                result[container] = (_read_battery(path), None)
+            except OSError as exc:
+                result[container] = (None, str(exc))
+    return result
+
+
+@lru_cache(maxsize=256)
+def _declared_power(instance_id: str) -> tuple[int, bool] | None:
+    """(mA, self-powered) from the standard descriptors. Constant, so read once per process."""
+    node, parent, port = _locate(instance_id), W.DWORD(), None
+    if node is not None:
+        port = _property(node, _ADDRESS)
+    buffer = C.create_unicode_buffer(512)
+    if not port or _cfg.CM_Get_Parent(C.byref(parent), node, 0) or _cfg.CM_Get_Device_IDW(parent, buffer, 512, 0):
+        return None
+    hubs = _interfaces(_HUB_INTERFACE, buffer.value)
+    if not hubs:
+        return None
+
+    def calls(control):
+        def descriptor(kind: int, size: int) -> bytes:
+            head = port[:4] + struct.pack("<BBHHH", 0x80, 6, kind << 8, 0, size)
+            return control(_HUB_GET_DESCRIPTOR, head + bytes(size), 12 + size)[12:]
+        return descriptor(1, 18), descriptor(2, 9)
+    try:
+        device, config = _ioctl(hubs[0], calls)
+    except OSError:
+        return None  # optional information
+    if len(device) < 4 or len(config) < 9:
+        return None
+    unit = 8 if device[3] >= 3 else 2  # bMaxPower is in 8 mA units from USB 3 on
+    return config[8] * unit, bool(config[7] & 0x40)
+
+
+def usb_records() -> list[UsbRecord]:
+    batteries, records = _usb_batteries(), []
+    flags = _FILTER_ENUMERATOR | _FILTER_PRESENT
+    for instance_id in _multi_sz(
+        lambda size: _cfg.CM_Get_Device_ID_List_SizeW(size, "USB", flags),
+        lambda buf, n: _cfg.CM_Get_Device_ID_ListW("USB", buf, n, flags),
+    ):
+        node = _locate(instance_id)
+        if node is None or "&MI_" in instance_id.upper():
+            continue
+        builtin = _property(node, _BUILTIN)
+        problem = _property(node, _PROBLEM)
+        container = _container(node)
+        service = _text(_property(node, _SERVICE))
+        external = not (builtin and builtin[0]) and not service.lower().startswith("usbhub")
+        power = _declared_power(instance_id) if external else None
+        battery, error = batteries.get(container, (None, None))
+        records.append(UsbRecord(
+            instance_id, _text(_property(node, _BUS_NAME)) or _text(_property(node, _NAME)), container,
+            service, bool(builtin and builtin[0]), int.from_bytes(problem or b"", "little"),
+            power[0] if power else None, power[1] if power else None, battery, error))
+    return records
 
 
 # --- XInput --------------------------------------------------------------------------

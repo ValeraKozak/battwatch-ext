@@ -52,6 +52,8 @@ def detect(rows: list[dict]) -> list[Anomaly]:
     for index, (a, b) in enumerate(zip(live, live[1:])):
         seconds = b["ts"] - a["ts"]
         change = b["percent"] - a["percent"]
+        if a.get("transport") != b.get("transport"):
+            continue  # wired and wireless links may use different gauges
         if not 0 < seconds <= WINDOW or abs(change) < limit or b["ts"] <= skip_until:
             continue
         rate = abs(change) * 60 / seconds

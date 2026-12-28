@@ -25,6 +25,9 @@ class Status(StrEnum):
     ERROR = "error"                # the query itself failed
 
 
+_CONNECTED = {Status.OK, Status.ERROR, Status.UNSUPPORTED}
+
+
 class Stability(StrEnum):
     """How far a device id can be trusted to stay the same over time."""
 
@@ -58,6 +61,21 @@ class Reading:
     temperature_c: float | None = None
     detail: str | None = None
     components: dict[str, int] = field(default_factory=dict)  # e.g. left/right earbud
+    power: dict[str, int | bool] = field(default_factory=dict)  # declared by USB, not measured
+    links: dict[str, str] = field(default_factory=dict)  # transport -> status, if there are several
+
+    @property
+    def state(self) -> str:
+        """Status for people: a live reading of a charging device is shown as "charging"."""
+        return "charging" if self.status is Status.OK and self.charging else self.status.value
+
+    @property
+    def connection(self) -> str:
+        """Transports in use now, or the known one if the device is offline."""
+        active = [t for t, s in self.links.items() if s in _CONNECTED]
+        if "usb_hid" in active and "usb" in active:
+            active.remove("usb")  # the same cable
+        return "+".join(active) or self.device.transport
 
     @property
     def usable(self) -> bool:
@@ -66,7 +84,7 @@ class Reading:
 
     def to_dict(self) -> dict:
         data = asdict(self)
-        data["time"] = iso(self.ts)
+        data.update(time=iso(self.ts), state=self.state, connection=self.connection)
         return data
 
 

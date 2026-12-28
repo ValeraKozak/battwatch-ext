@@ -120,7 +120,10 @@ def from_capacity(cycles: list[Cycle], profile: Profile) -> tuple[Wear | None, s
     spread = (max(full) - min(full)) / middle
 
     notes = [f"meter error of {profile.meter_error_percent:g}% is included in the range"]
-    if len(good) >= 3 and spread <= 0.05 and profile.rated_output_wh and error <= 0.05:
+    metered = sum(c.energy_source == "usb_meter" for c in good)
+    notes.append(f"energy source: usb_meter in {metered} of {len(good)} cycles")
+    if (len(good) >= 3 and spread <= 0.05 and profile.rated_output_wh and error <= 0.05
+            and metered == len(good)):
         confidence = "high"
     elif len(good) >= 2 and spread <= 0.10:
         confidence = "medium"
@@ -167,7 +170,8 @@ def discharge_sessions(rows: list[dict]) -> list[Session]:
             continue
         if run:
             change = row["percent"] - run[-1]["percent"]
-            if change > 0 or change <= -DROP_THRESHOLD or row["ts"] - run[-1]["ts"] > MAX_GAP:
+            if (change > 0 or change <= -DROP_THRESHOLD or row["ts"] - run[-1]["ts"] > MAX_GAP
+                    or row.get("transport") != run[-1].get("transport")):
                 close()
         run.append(row)
     close()

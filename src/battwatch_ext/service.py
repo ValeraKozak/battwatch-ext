@@ -34,7 +34,8 @@ def localize(store: Storage, readings: Iterable[Reading]) -> list[Reading]:
         device = reading.device
         canonical = store.canonical_id(device.id)
         if canonical != device.id and canonical in known:
-            device = known[canonical]
+            # Keep the actual transport: the stored one may belong to the other link.
+            device = replace(known[canonical], transport=device.transport)
         if kind := store.profile(device.id).kind:
             device = replace(device, kind=Kind(kind))
         result.append(replace(reading, device=device))

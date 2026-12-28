@@ -19,23 +19,34 @@ _COLORS = {"ok": "#2e9e5b", "low": "#e0a100", "critical": "#d13438", "none": "#8
 _LEVELS = {"empty": 5, "low": 25, "medium": 60, "full": 100}
 
 
+_LINKS = {"bt_classic": "Bluetooth", "bt_le": "Bluetooth LE", "usb": "USB", "usb_hid": "USB"}
+
+
+def _via(reading) -> str:
+    names = dict.fromkeys(_LINKS.get(t, t) for t in reading.connection.split("+"))
+    return " + ".join(names)
+
+
 def summary(result: PollResult | None) -> tuple[str, list[str], int | None]:
     """Return (tooltip, menu lines, lowest live level)."""
     if result is None:
         return "battwatch-ext: starting", ["Reading devices..."], None
     lines, live = [], []
     for r in result.readings:
-        value = f"{r.percent}%" if r.percent is not None else r.level
+        value = f"{r.percent}%" if r.percent is not None else r.level or "level unknown"
         if r.status is Status.OK:
-            live.append((r.percent if r.percent is not None else _LEVELS.get(r.level, 100), r.device.name, value))
-            lines.append(f"{r.device.name}: {value}" + (" (charging)" if r.charging else ""))
+            if r.percent is not None or r.level:
+                live.append((r.percent if r.percent is not None else _LEVELS.get(r.level, 100), r.device.name, value))
+            lines.append(f"{r.device.name}: {value}{', charging' if r.charging else ''} ({_via(r)})")
         elif r.status is Status.STALE:
             lines.append(f"{r.device.name}: offline, last known {value}")
         elif r.status is Status.DISCONNECTED:
             lines.append(f"{r.device.name}: offline")
         elif r.status is Status.ERROR:
             lines.append(f"{r.device.name}: read error")
-        # Unsupported devices would only add noise here; `scan` lists them.
+        elif r.status is Status.UNSUPPORTED and r.links and "stale" in r.links.values():
+            lines.append(f"{r.device.name}: connected, level unknown ({_via(r)})")
+        # Other unsupported devices would only add noise here; `scan` lists them.
     live.sort()
     tooltip = "\n".join(f"{name}: {value}" for _, name, value in live) or "No live battery data"
     return tooltip[:127], lines or ["No battery devices"], live[0][0] if live else None

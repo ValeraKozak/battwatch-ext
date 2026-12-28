@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 import sqlite3
 import time
@@ -15,7 +16,7 @@ from typing import TextIO
 
 from .models import Device, Kind, Reading, Stability, Status, iso
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _SCHEMA = """
 CREATE TABLE devices (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, transport TEXT NOT NULL,
@@ -26,16 +27,23 @@ CREATE TABLE readings (
     id INTEGER PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id), ts REAL NOT NULL,
     status TEXT NOT NULL, source TEXT NOT NULL, percent INTEGER, level TEXT, charging INTEGER,
     health_percent REAL, full_mwh REAL, design_mwh REAL, cycle_count INTEGER,
-    temperature_c REAL, usage_profile TEXT, detail TEXT);
+    temperature_c REAL, usage_profile TEXT, detail TEXT, transport TEXT);
 CREATE INDEX readings_by_device ON readings(device_id, ts);
 CREATE TABLE cycles (
     id INTEGER PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id),
     direction TEXT NOT NULL, started REAL NOT NULL, start_percent REAL NOT NULL,
-    ended REAL, end_percent REAL, energy_wh REAL, temperature_c REAL, note TEXT);
+    ended REAL, end_percent REAL, energy_wh REAL, temperature_c REAL, note TEXT,
+    energy_source TEXT);
 CREATE TABLE alert_state (
     device_id TEXT NOT NULL, key TEXT NOT NULL, severity INTEGER NOT NULL, sent REAL NOT NULL,
     PRIMARY KEY (device_id, key));
 """
+_MIGRATIONS = {  # from version -> statements that lead to the next one
+    1: ("ALTER TABLE readings ADD COLUMN transport TEXT",
+        "ALTER TABLE cycles ADD COLUMN energy_source TEXT"),
+}
+# Who measured the energy. Only an instrument supports high confidence.
+ENERGY_SOURCES = ("usb_meter", "manual")
 
 
 @dataclass
@@ -63,6 +71,7 @@ class Cycle:
     energy_wh: float | None = None
     temperature_c: float | None = None
     note: str | None = None
+    energy_source: str | None = None  # None: recorded before sources were stored
 
     @property
     def depth(self) -> float | None:
@@ -75,6 +84,36 @@ class StorageError(Exception):
 
 class DeviceNotFound(StorageError):
     pass
+
+
+@dataclass(frozen=True)
+class NewCycle:
+    direction: str
+    started: float
+    ended: float
+    start_percent: float
+    end_percent: float
+    energy_wh: float | None = None
+    temperature_c: float | None = None
+    energy_source: str | None = None
+    note: str | None = None
+
+    def check(self) -> None:
+        if self.direction not in ("charge", "discharge"):
+            raise StorageError("direction must be charge or discharge")
+        if not (0 <= self.start_percent <= 100 and 0 <= self.end_percent <= 100):
+            raise StorageError("percent must be within 0..100")
+        if self.energy_wh is not None and not (self.energy_wh > 0 and math.isfinite(self.energy_wh)):
+            raise StorageError("energy must be positive")
+        if self.energy_source is not None and self.energy_source not in ENERGY_SOURCES:
+            raise StorageError(f"energy source must be one of: {', '.join(ENERGY_SOURCES)}")
+        change = self.end_percent - self.start_percent
+        if change == 0 or (change > 0) != (self.direction == "charge"):
+            raise StorageError(f"end percent contradicts a {self.direction} from {self.start_percent:g}%")
+        if self.ended <= self.started:
+            raise StorageError("cycle must end after it starts")
+        if self.ended > time.time() + 60:
+            raise StorageError("cycle ends in the future")
 
 
 def default_path() -> Path:
@@ -100,6 +139,11 @@ class Storage:
             if version == 0:
                 for statement in filter(str.strip, _SCHEMA.split(";")):
                     self.db.execute(statement)
+            else:
+                for step in range(version, SCHEMA_VERSION):
+                    for statement in _MIGRATIONS[step]:
+                        self.db.execute(statement)
+            if version < SCHEMA_VERSION:
                 self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         if version > SCHEMA_VERSION:
             self.close()
@@ -213,17 +257,17 @@ class Storage:
                     self._upsert(r.device, r.ts)
                 if r.status is not Status.OK:
                     last = self.db.execute(
-                        "SELECT status, percent FROM readings WHERE device_id = ? ORDER BY ts DESC, id DESC LIMIT 1",
+                        "SELECT status, percent, transport FROM readings WHERE device_id = ? ORDER BY ts DESC, id DESC LIMIT 1",
                         (device_id,)).fetchone()
-                    if last and (last["status"], last["percent"]) == (r.status, r.percent):
+                    if last and tuple(last) == (r.status, r.percent, r.device.transport):
                         continue
                 self.db.execute(
                     """INSERT INTO readings (device_id, ts, status, source, percent, level, charging,
                          health_percent, full_mwh, design_mwh, cycle_count, temperature_c,
-                         usage_profile, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                         usage_profile, detail, transport) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (device_id, r.ts, r.status, r.source, r.percent, r.level, r.charging,
                      r.health_percent, r.full_mwh, r.design_mwh, r.cycle_count, r.temperature_c,
-                     usage_profile, r.detail))
+                     usage_profile, r.detail, r.device.transport))
                 saved += 1
         return saved
 
@@ -262,25 +306,39 @@ class Storage:
                 (device_id, direction, ts, percent, note)).lastrowid
 
     def finish_cycle(self, device_id: str, percent: float, ts: float, energy_wh: float | None = None,
-                     temperature_c: float | None = None) -> Cycle:
-        if not 0 <= percent <= 100:
-            raise StorageError("percent must be within 0..100")
-        if energy_wh is not None and energy_wh <= 0:
-            raise StorageError("energy must be positive")
+                     temperature_c: float | None = None, energy_source: str = "manual") -> Cycle:
+        source = energy_source if energy_wh is not None else None
         with self._write():
             row = self.db.execute("SELECT * FROM cycles WHERE device_id = ? AND ended IS NULL",
                                   (device_id,)).fetchone()
             if not row:
                 raise StorageError("this device has no open cycle")
-            change = percent - row["start_percent"]
-            if change == 0 or (change > 0) != (row["direction"] == "charge"):
-                raise StorageError(f"end percent contradicts a {row['direction']} from {row['start_percent']:g}%")
-            if ts <= row["started"]:
-                raise StorageError("cycle must end after it starts")
+            NewCycle(row["direction"], row["started"], ts, row["start_percent"], percent,
+                     energy_wh, temperature_c, source).check()
             self.db.execute(
-                "UPDATE cycles SET ended = ?, end_percent = ?, energy_wh = ?, temperature_c = ? WHERE id = ?",
-                (ts, percent, energy_wh, temperature_c, row["id"]))
+                """UPDATE cycles SET ended = ?, end_percent = ?, energy_wh = ?, temperature_c = ?,
+                     energy_source = ? WHERE id = ?""",
+                (ts, percent, energy_wh, temperature_c, source, row["id"]))
         return next(c for c in self.cycles(device_id) if c.id == row["id"])
+
+    def import_cycles(self, device_id: str, cycles: list[NewCycle]) -> int:
+        """Add finished cycles, all or none. Already stored ones are skipped, so a file can be re-read."""
+        added = 0
+        for cycle in cycles:
+            cycle.check()
+        with self._write():
+            for c in cycles:
+                if self.db.execute(
+                    "SELECT 1 FROM cycles WHERE device_id = ? AND direction = ? AND started = ? AND ended = ?",
+                    (device_id, c.direction, c.started, c.ended)).fetchone():
+                    continue
+                self.db.execute(
+                    """INSERT INTO cycles (device_id, direction, started, start_percent, ended, end_percent,
+                         energy_wh, temperature_c, note, energy_source) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (device_id, c.direction, c.started, c.start_percent, c.ended, c.end_percent,
+                     c.energy_wh, c.temperature_c, c.note, c.energy_source))
+                added += 1
+        return added
 
     def cancel_cycle(self, device_id: str) -> bool:
         with self._write():
@@ -314,7 +372,7 @@ class Storage:
 
 EXPORT_FIELDS = ("time", "ts", "device_id", "name", "status", "source", "percent", "level", "charging",
                  "health_percent", "full_mwh", "design_mwh", "cycle_count", "temperature_c",
-                 "usage_profile", "detail")
+                 "usage_profile", "detail", "transport")
 
 
 def _spreadsheet_safe(value):

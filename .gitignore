@@ -17,6 +17,7 @@ htmlcov/
 *.jsonl
 /exports/
 *.csv
+!tests/fixtures/*.csv
 
 # Secrets and local config
 .env

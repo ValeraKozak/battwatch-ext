@@ -1,0 +1,24 @@
+{
+  "pnp": [
+    {"instance_id": "BTHENUM\\DEV_020000000011\\9&1&BLUETOOTHDEVICE_020000000011", "name": "Demo Headset BT", "connected": false},
+    {"instance_id": "BTHENUM\\{0000111E-0000-1000-8000-00805F9B34FB}_VID&00010001_PID&0001\\9&1&1&020000000011_C00000000", "name": "Demo Headset BT", "battery": 100, "connected": false}
+  ],
+  "hid": [
+    {"path": "\\\\?\\hid#vid_1234&pid_0020&mi_03#8&1&0&0000#{guid}", "product": "Demo Dongle Mouse", "serial": "SN20", "usage_page": 65280, "usage": 1}
+  ],
+  "usb": [
+    {"instance_id": "USB\\VID_1234&PID_0010\\SN10", "name": "Demo Headset USB", "service": "usbccgp", "max_ma": 500, "self_powered": false},
+    {"instance_id": "USB\\VID_1234&PID_0020\\SN20", "name": "Demo Dongle Mouse", "service": "usbccgp", "max_ma": 100},
+    {"instance_id": "USB\\VID_1234&PID_0020&MI_03\\7&1&0&0003", "name": "Function of a composite device"},
+    {"instance_id": "USB\\VID_1234&PID_0030\\SN30", "name": "Demo Power Bank", "max_ma": 100},
+    {"instance_id": "USB\\VID_1234&PID_0031\\SN31", "name": "Smart Power Bank", "service": "HidUsb",
+     "battery": {"capacity": 45000, "full": 90000, "design": 100000, "relative": false, "charging": true, "cycle_count": 12}},
+    {"instance_id": "USB\\VID_1234&PID_0032\\SN32", "name": "Charge flag only", "battery": {"charging": true}},
+    {"instance_id": "USB\\VID_1234&PID_0033\\SN33", "name": "Silent battery", "battery": {}},
+    {"instance_id": "USB\\VID_1234&PID_0034\\SN34", "name": "Locked battery", "battery_error": "access denied"},
+    {"instance_id": "USB\\VID_0000&PID_0002\\5&1&0&1", "name": "Unknown USB Device (Device Descriptor Request Failed)", "problem": 43},
+    {"instance_id": "USB\\VID_1234&PID_0035\\SN35", "name": "Driverless", "problem": 28},
+    {"instance_id": "USB\\VID_1234&PID_0040\\SN40", "name": "Built-in reader", "builtin": true},
+    {"instance_id": "USB\\VID_1234&PID_0041\\SN41", "name": "Hub", "service": "USBHUB3"}
+  ]
+}

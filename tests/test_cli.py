@@ -100,6 +100,31 @@ def test_power_bank_workflow(cli):
     assert device["wear_reported"] is None
 
 
+def test_import_metered_cycles(cli, capsys):
+    cli("device", "add", "Demo Bank")
+    cli("profile", "set", "demo", "--rated-output-wh", "20")
+    file = str(FIXTURES / "meter_cycles.csv")
+    code, out = cli("cycle", "import", "demo", file)
+    assert code == Exit.OK
+    assert [(c["energy_wh"], c["energy_source"]) for c in out["cycles"]] == [
+        (16.0, "usb_meter"), (16.25, "usb_meter"), (16.1, "manual")]
+    assert len(cli("cycle", "import", "demo", file)[1]["cycles"]) == 3  # re-reading adds nothing
+    [device] = cli("wear", "demo")[1]["devices"]
+    assert device["wear_estimated"]["confidence"] == "medium"  # one record is not from a meter
+
+
+def test_link_wired_and_wireless_modes_by_name(cli):
+    mock = str(FIXTURES / "usb.json")
+    cli("scan", "--mock", mock)
+    assert cli("device", "alias", "Demo Headset BT", "Demo Headset USB")[0] == Exit.OK
+    assert cli("device", "alias", "Demo Headset BT", "no such name")[0] == Exit.NOT_FOUND
+    _, out = cli("scan", "--mock", mock)
+    [headset] = [d for d in out["devices"] if "Headset" in d["device"]["name"]]
+    assert (headset["status"], headset["percent"], headset["connection"]) == ("unsupported", None, "usb")
+    text = cli("scan", "--mock", mock, as_json=False)[1]
+    assert "TRANSPORT" in text and "charging" in text
+
+
 def test_wear_of_percent_only_device(cli, tmp_path):
     cli("scan", "--mock", fixture(tmp_path, pnp(80, True)))
     code, out = cli("wear")

@@ -26,7 +26,8 @@ Reported and estimated values are always separate fields and are never averaged.
   and limits confidence to `medium`.
 - A label in mAh refers to the cell voltage (about 3.6-3.85 V), not to the 5 V output:
   10000 mAh at 3.7 V is 37 Wh.
-- One cycle gives `low`, two `medium`; `high` needs three that agree within 5%.
+- One cycle gives `low`, two `medium`; `high` needs three that agree within 5% and were all
+  measured by an instrument (`usb_meter`). Unsourced and `manual` energy stays at `medium`.
 - Cycles recorded below 10 C or above 40 C are excluded.
 
 ## Runtime trend (headsets, mice)

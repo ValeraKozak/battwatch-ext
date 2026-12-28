@@ -10,6 +10,7 @@ from .gamepad import GamepadAdapter, PadRecord
 from .gatt import GattAdapter, GattRecord
 from .hid import HidAdapter, HidRecord, HidValue
 from .pnp import PnpAdapter, PnpNode
+from .usb import UsbAdapter, UsbBattery, UsbRecord
 
 
 def _gatt(raw: dict) -> GattRecord:
@@ -24,10 +25,16 @@ def _hid(raw: dict) -> HidRecord:
     return HidRecord(**dict(raw, values=[HidValue(**v) for v in raw.get("values", [])]))
 
 
+def _usb(raw: dict) -> UsbRecord:
+    battery = raw.get("battery")
+    return UsbRecord(**dict(raw, battery=UsbBattery(**battery) if battery is not None else None))
+
+
 _FACTORIES = {
     "pnp": (PnpAdapter, lambda raw: PnpNode(**raw)),
     "gatt": (GattAdapter, _gatt),
     "hid": (HidAdapter, _hid),
+    "usb": (UsbAdapter, _usb),
     "gamepad": (GamepadAdapter, lambda raw: PadRecord(**raw)),
 }
 
